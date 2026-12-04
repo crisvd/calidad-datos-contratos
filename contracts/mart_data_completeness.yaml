@@ -1,0 +1,15 @@
+dataset: mart_data_completeness
+owner: data-platform@acme.example
+description: Observed vs expected observations per indicator and month. Consumers use it to know which months to trust.
+columns:
+  indicator: {type: VARCHAR, nullable: false}
+  month_start: {type: TIMESTAMP, nullable: false}
+  calendar: {type: VARCHAR, nullable: false}
+  expected_observations: {type: BIGINT, nullable: false, min: 0}
+  observed_observations: {type: BIGINT, nullable: false, min: 0}
+  unexpected_observations: {type: BIGINT, nullable: false, min: 0}
+  completeness: {type: DOUBLE, min: 0, max: 1.0001}
+keys: [indicator, month_start]
+rules:
+  - name: nothing_observed_beyond_expected
+    sql: "select indicator, month_start from mart_data_completeness where observed_observations > expected_observations"

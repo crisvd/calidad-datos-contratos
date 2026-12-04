@@ -1,0 +1,52 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: calidad-datos-contratos
+      - uses: actions/checkout@v4
+        with:
+          repository: crisvd/lakehouse-chile
+          path: lakehouse-chile
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: calidad-datos-contratos
+        run: pip install -r requirements-test.txt
+      - name: Contracts are valid
+        working-directory: calidad-datos-contratos
+        run: python -m dq contracts
+      - name: Tests (unit, real warehouse, measured claims of the README)
+        working-directory: calidad-datos-contratos
+        run: python -m unittest discover -s tests -v
+      - name: Build the real warehouse for the demonstration
+        working-directory: lakehouse-chile
+        run: python -m ingest run
+      - name: A healthy day passes
+        working-directory: calidad-datos-contratos
+        run: python -m dq run --db ../lakehouse-chile/data/warehouse.duckdb --as-of 2025-12-31 --state /tmp/dq.duckdb --lineage /tmp/lineage/events.jsonl
+      - name: The stalled CPI series is caught (this step passes only if the checks FAIL)
+        working-directory: calidad-datos-contratos
+        run: |
+          if python -m dq run --db ../lakehouse-chile/data/warehouse.duckdb --as-of 2026-12-04 --state /tmp/dq.duckdb; then
+            echo "expected the freshness contract to fail on the stalled CPI series"; exit 1
+          fi
+          python -m dq incidents --state /tmp/dq.duckdb || true
+      - name: Evaluation report
+        working-directory: calidad-datos-contratos
+        run: python -m dq evaluate --db ../lakehouse-chile/data/warehouse.duckdb --report /tmp/evaluation.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-and-lineage
+          path: |
+            /tmp/evaluation.md
+            /tmp/lineage/events.jsonl

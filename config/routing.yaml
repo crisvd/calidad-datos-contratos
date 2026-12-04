@@ -1,0 +1,17 @@
+# Who hears about a failure, how fast they must react, and what to do first. Illustrative values for a fictional company.
+severity:
+  error: {channel: "#data-incidents (page the owner)", response_minutes: 60}
+  warn:  {channel: "#data-quality (ticket)", response_minutes: 1440}
+
+actions:
+  schema: "Compare the dataset with its contract (describe the table). If the change is intended, update the contract in a reviewed commit and tell consumers; if not, find the model or source change and revert it."
+  not_null: "Find the rows (count and key sample are in the result), trace them back to bronze; a source change or a join that stopped matching is the usual cause."
+  unique_key: "Find the duplicated keys (sample in the result). Usually a re-landing without deduplication or a join that fans out. Do not publish downstream until fixed."
+  allowed_values: "A new category appeared or a value was mistyped upstream. If legitimate, extend the contract; otherwise quarantine the source rows."
+  range: "Look at the offending rows; a decimal-point error or a unit change is typical. Check silver_rejected_values and the plausibility range."
+  relationship: "A reference is missing: a dimension row was deleted or a new code arrived before its dimension. Restore or add the dimension row."
+  freshness: "The data stopped arriving. Check the orchestrator run history and the source status; compare with the publication calendar before assuming an outage."
+  volume: "Too few or too many rows in the window. Check partitions that failed or were quarantined (too few) and re-landing or duplication (too many)."
+  distribution: "The shape of the values changed. Look at the window against the baseline: a real market regime change (acceptable, re-baseline) or a broken transformation."
+  rule: "Read the rule description in the contract, query the violating rows and follow them upstream."
+  default: "Read the check detail and the dataset contract; ask the owner."

@@ -1,0 +1,20 @@
+dataset: dim_indicator
+owner: data-platform@acme.example
+description: One row per indicator with its metadata and coverage.
+columns:
+  code: {type: VARCHAR, nullable: false}
+  name: {type: VARCHAR, nullable: false}
+  unit: {type: VARCHAR, nullable: false, allowed: [CLP, USD, percent]}
+  frequency: {type: VARCHAR, nullable: false, allowed: [daily, monthly]}
+  calendar: {type: VARCHAR, nullable: false, allowed: [every_day, business_days, banking_days, monthly]}
+  min_valid: {type: DOUBLE, nullable: false}
+  max_valid: {type: DOUBLE, nullable: false}
+  description: {type: VARCHAR}
+  first_date: {type: DATE}
+  last_date: {type: DATE}
+  observations: {type: BIGINT, nullable: false, min: 1}
+  last_loaded_at: {type: TIMESTAMP}
+keys: [code]
+rules:
+  - name: coverage_is_ordered
+    sql: "select code from dim_indicator where first_date > last_date"

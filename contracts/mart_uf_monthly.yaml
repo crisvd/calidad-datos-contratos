@@ -1,0 +1,16 @@
+dataset: mart_uf_monthly
+owner: data-platform@acme.example
+description: UF by month, used for indexed contracts and rents.
+columns:
+  month_start: {type: TIMESTAMP, nullable: false}
+  avg_value: {type: DOUBLE, nullable: false}
+  min_value: {type: DOUBLE, nullable: false}
+  max_value: {type: DOUBLE, nullable: false}
+  first_value: {type: DOUBLE, nullable: false}
+  last_value: {type: DOUBLE, nullable: false}
+  days_observed: {type: BIGINT, nullable: false, min: 1, max: 31}
+  last_value_change_pct: {type: DOUBLE, min: -2, max: 3}
+keys: [month_start]
+rules:
+  - name: average_between_min_and_max
+    sql: "select month_start from mart_uf_monthly where avg_value < min_value or avg_value > max_value"

@@ -1,0 +1,23 @@
+dataset: silver_indicator_values
+owner: data-platform@acme.example
+description: Clean, deduplicated indicator observations. The base of every gold table; consumers may rely on the columns, the key and the freshness below.
+columns:
+  indicator: {type: VARCHAR, nullable: false, allowed: [uf, dolar, euro, utm, ipc, tpm, imacec, libra_cobre, tasa_desempleo]}
+  obs_date: {type: DATE, nullable: false}
+  value: {type: DOUBLE, nullable: false}
+  loaded_at: {type: TIMESTAMP, nullable: false}
+  payload_sha256: {type: VARCHAR, nullable: false}
+keys: [indicator, obs_date]
+freshness:
+  date_column: obs_date
+  group_by: indicator
+  allowance_days: {default: 5, uf: 0, utm: 31, ipc: 75, imacec: 110, tasa_desempleo: 110}
+volume:
+  date_column: obs_date
+  group_by: indicator
+  groups: [uf, dolar, euro, libra_cobre, tpm]
+  window_days: 30
+rules:
+  - name: within_declared_range
+    description: Every value is inside the plausible range declared for its indicator (seeds/indicators.csv).
+    sql: "select s.indicator, s.obs_date from silver_indicator_values s join indicators i on i.code = s.indicator where s.value < i.min_valid or s.value > i.max_valid"

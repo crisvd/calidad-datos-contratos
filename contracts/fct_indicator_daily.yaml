@@ -1,0 +1,32 @@
+dataset: fct_indicator_daily
+owner: data-platform@acme.example
+description: One row per indicator observation with the change from the previous observation. Used by dashboards and risk reports.
+columns:
+  indicator: {type: VARCHAR, nullable: false}
+  obs_date: {type: DATE, nullable: false}
+  value: {type: DOUBLE, nullable: false}
+  prev_value: {type: DOUBLE}
+  abs_change: {type: DOUBLE}
+  pct_change: {type: DOUBLE, min: -60, max: 60}
+  days_since_previous: {type: BIGINT}
+  is_business_day: {type: BOOLEAN}
+  is_holiday: {type: BOOLEAN}
+  loaded_at: {type: TIMESTAMP, nullable: false}
+keys: [indicator, obs_date]
+relationships:
+  - {column: indicator, to: dim_indicator.code}
+distribution:
+  column: pct_change
+  date_column: obs_date
+  group_by: indicator
+  groups: [dolar, euro, libra_cobre]
+  window_days: 60
+  bins: 5
+rules:
+  - name: percent_series_have_no_pct_change
+    description: A percentage change of something that is already a percentage is meaningless and must stay null.
+    sql: "select f.indicator, f.obs_date from fct_indicator_daily f join indicators i on i.code = f.indicator where i.unit = 'percent' and f.pct_change is not null"
+  - name: uf_moves_a_little_every_day
+    severity: warn
+    description: The UF never moves more than 0.2% in a day.
+    sql: "select indicator, obs_date from fct_indicator_daily where indicator = 'uf' and abs(pct_change) > 0.2"
