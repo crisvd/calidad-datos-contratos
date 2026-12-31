@@ -12,8 +12,9 @@ DAY = timedelta(days=1)
 
 
 def _pick(frac: float) -> str:
-    """A deterministic pseudo-random selection of rows (hash of the row id), so every run injects the same fault."""
-    return f"(hash(rowid) % 100000) < {int(frac * 100000)}"
+    """A pseudo-random selection by KEY, so every run injects the same fault. Not by rowid: the physical order of the rows
+    changes from one warehouse build to the next, and that made a borderline result (25% volume loss) random."""
+    return f"(hash(indicator || '|' || cast(obs_date as varchar)) % 100000) < {int(frac * 100000)}"
 
 
 def nulls(con, p, as_of):
@@ -48,8 +49,12 @@ def stale(con, days, as_of):
 
 def volume_drop(con, frac, as_of):
     start = as_of - 30 * DAY
+    # Exactly `frac` of the month: with about 20 rows, an independent draw per row would remove anything from 15% to 35%.
+    days = [d for (d,) in con.sql("select distinct obs_date from silver_indicator_values where indicator = 'dolar' and obs_date > ? "
+                                  "and obs_date <= ? order by hash(cast(obs_date as varchar))", params=[start, as_of]).fetchall()]
+    lost = days[:round(frac * len(days))]
     for t in ("silver_indicator_values", "fct_indicator_daily"):
-        con.sql(f"delete from {t} where indicator = 'dolar' and obs_date > ? and obs_date <= ? and {_pick(frac)}", params=[start, as_of])
+        con.sql(f"delete from {t} where indicator = 'dolar' and list_contains(?, obs_date)", params=[lost])
 
 
 def out_of_range(con, n, as_of):

@@ -58,6 +58,19 @@ def proportions(values: list[float], edges: list[float]) -> list[float]:
     return [c / n for c in counts]
 
 
+def could_not_run(ds: str, check: str, severity: str, e: Exception) -> Result:
+    return Result(ds, check, "error", severity, detail=f"the check could not run: {type(e).__name__}")
+
+
+def count_check(con, ds: str, check: str, sql: str, params: list | None = None, severity: str = "error", detail: str = "") -> Result:
+    """A check whose SQL counts violations: zero passes, more fails, and SQL that cannot run is an `error`."""
+    try:
+        n = con.sql(sql, params=params).fetchall()[0][0]
+    except Exception as e:
+        return could_not_run(ds, check, severity, e)
+    return Result(ds, check, "fail" if n else "pass", severity, observed=n, expected=0, detail=detail)
+
+
 # -- individual checks ---------------------------------------------------------------------------------------------
 def check_schema(con, c: Contract) -> list[Result]:
     ds = c.dataset
@@ -86,16 +99,15 @@ def check_columns(con, c: Contract) -> list[Result]:
         if col not in present:
             continue                       # the schema check already reported it
         if not spec.get("nullable", True):
-            n = con.sql(f"select count(*) from {q(ds)} where {q(col)} is null").fetchall()[0][0]
-            out.append(Result(ds, f"not_null.{col}", "fail" if n else "pass", "error", observed=n, expected=0))
+            out.append(count_check(con, ds, f"not_null.{col}", f"select count(*) from {q(ds)} where {q(col)} is null"))
         if "allowed" in spec:
             vals = ", ".join("'" + str(v).replace("'", "''") + "'" for v in spec["allowed"])
-            n = con.sql(f"select count(*) from {q(ds)} where {q(col)} is not null and cast({q(col)} as varchar) not in ({vals})").fetchall()[0][0]
-            out.append(Result(ds, f"allowed_values.{col}", "fail" if n else "pass", "error", observed=n, expected=0, detail=f"allowed: {spec['allowed']}"))
+            out.append(count_check(con, ds, f"allowed_values.{col}", f"select count(*) from {q(ds)} where {q(col)} is not null and cast({q(col)} as varchar) not in ({vals})",
+                                   detail=f"allowed: {spec['allowed']}"))
         if "min" in spec or "max" in spec:
             lo, hi = spec.get("min", -math.inf), spec.get("max", math.inf)
-            n = con.sql(f"select count(*) from {q(ds)} where {q(col)} is not null and ({q(col)} < ? or {q(col)} > ?)", params=[lo, hi]).fetchall()[0][0]
-            out.append(Result(ds, f"range.{col}", "fail" if n else "pass", "error", observed=n, expected=0, detail=f"allowed range [{lo}, {hi}]"))
+            out.append(count_check(con, ds, f"range.{col}", f"select count(*) from {q(ds)} where {q(col)} is not null and ({q(col)} < ? or {q(col)} > ?)", [lo, hi],
+                                   detail=f"allowed range [{lo}, {hi}]"))
     keys = c.get("keys")
     if keys and all(k in present for k in keys):
         cols = ", ".join(q(k) for k in keys)
@@ -104,15 +116,10 @@ def check_columns(con, c: Contract) -> list[Result]:
         out.append(Result(ds, "unique_key", "fail" if n else "pass", "error", observed=n, expected=0, detail=f"key {keys}; sample {sample}" if n else ""))
     for rel in c.get("relationships", []):
         t, tc = rel["to"].split(".")
-        n = con.sql(f"select count(*) from {q(ds)} a left join {q(t)} b on a.{q(rel['column'])} = b.{q(tc)} where a.{q(rel['column'])} is not null and b.{q(tc)} is null").fetchall()[0][0]
-        out.append(Result(ds, f"relationship.{rel['column']}->{rel['to']}", "fail" if n else "pass", "error", observed=n, expected=0))
+        out.append(count_check(con, ds, f"relationship.{rel['column']}->{rel['to']}",
+                               f"select count(*) from {q(ds)} a left join {q(t)} b on a.{q(rel['column'])} = b.{q(tc)} where a.{q(rel['column'])} is not null and b.{q(tc)} is null"))
     for rule in c.get("rules", []):
-        try:
-            n = con.sql(f"select count(*) from ({rule['sql']})").fetchall()[0][0]
-        except Exception as e:
-            out.append(Result(ds, f"rule.{rule['name']}", "error", rule.get("severity", "error"), detail=f"the rule could not run: {type(e).__name__}"))
-            continue
-        out.append(Result(ds, f"rule.{rule['name']}", "fail" if n else "pass", rule.get("severity", "error"), observed=n, expected=0, detail=rule.get("description", "")))
+        out.append(count_check(con, ds, f"rule.{rule['name']}", f"select count(*) from ({rule['sql']})", severity=rule.get("severity", "error"), detail=rule.get("description", "")))
     return out
 
 
@@ -152,6 +159,12 @@ def window_counts(con, c: Contract, as_of: date) -> dict[str, int]:
     return {"": con.sql(f"select count(*) from {q(ds)} where {dc} > ? and {dc} <= ?", params=[start, as_of]).fetchall()[0][0]}
 
 
+def no_baseline(ds: str, check: str, groups) -> list[Result]:
+    """Groups the contract covers and the baseline does not know: visible, and separate from the groups that can be judged."""
+    new = sorted(groups)
+    return [Result(ds, f"{check}.baseline", "fail", "warn", observed=new, detail=f"no baseline for {', '.join(new)}: run `dq baseline`")] if new else []
+
+
 def check_volume(con, c: Contract, as_of: date, baseline: dict | None) -> list[Result]:
     spec = c.get("volume")
     if not spec:
@@ -163,7 +176,7 @@ def check_volume(con, c: Contract, as_of: date, baseline: dict | None) -> list[R
     counts = window_counts(con, c, as_of)
     bad = {g: {"count": n, "expected_range": [base[g]["lo"], base[g]["hi"]]} for g, n in counts.items() if g in base and not (base[g]["lo"] <= n <= base[g]["hi"])}
     return [Result(ds, "volume", "fail" if bad else "pass", sev, observed=bad or None, expected="inside the range seen in training, with slack",
-                   detail=", ".join(f"{g}: {v['count']} rows in {spec['window_days']} d (expected {v['expected_range'][0]:.0f} to {v['expected_range'][1]:.0f})" for g, v in bad.items()))]
+                   detail=", ".join(f"{g}: {v['count']} rows in {spec['window_days']} d (expected {v['expected_range'][0]:.0f} to {v['expected_range'][1]:.0f})" for g, v in bad.items()))] + no_baseline(ds, "volume", set(counts) - set(base))
 
 
 def window_values(con, c: Contract | dict, as_of: date, group: str | None, until_only: bool = True) -> dict[str, list[float]]:
@@ -197,7 +210,7 @@ def check_distribution(con, c: Contract, as_of: date, baseline: dict | None) -> 
         if score > b["threshold"]:
             bad[g] = {"psi": round(score, 4), "threshold": round(b["threshold"], 4)}
     return [Result(ds, "distribution", "fail" if bad else "pass", sev, observed=bad or scores, expected="PSI under the calibrated threshold",
-                   detail=", ".join(f"{g}: PSI {v['psi']} > {v['threshold']}" for g, v in bad.items()))]
+                   detail=", ".join(f"{g}: PSI {v['psi']} > {v['threshold']}" for g, v in bad.items()))] + no_baseline(ds, "distribution", set(spec.get("groups") or vals) - set(base))
 
 
 def run(con, contracts: list[Contract], as_of: date, baseline: dict | None = None) -> list[Result]:
@@ -208,9 +221,12 @@ def run(con, contracts: list[Contract], as_of: date, baseline: dict | None = Non
         if any(r.status == "error" for r in schema):
             continue                     # nothing else can run on a dataset we cannot read
         out += check_columns(con, c)
-        out += check_freshness(con, c, as_of)
-        out += check_volume(con, c, as_of, baseline)
-        out += check_distribution(con, c, as_of, baseline)
+        for name, check, args, sev in (("freshness", check_freshness, (), "error"), ("volume", check_volume, (baseline,), "error"),
+                                       ("distribution", check_distribution, (baseline,), "warn")):
+            try:
+                out += check(con, c, as_of, *args)
+            except Exception as e:           # a missing or retyped column: say so, and let the other checks run
+                out.append(could_not_run(c.dataset, name, c.raw[name].get("severity", sev), e))
     return out
 
 

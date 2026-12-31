@@ -28,7 +28,7 @@
 
 ## Command line
 
-`dq run --db FILE [--as-of DATE] [--state FILE] [--lineage FILE] [--json]` (exit 1 on an error-level failure, 2 on a broken contract) · `dq baseline` · `dq evaluate [--train-from --train-until --test-until --fault-as-of --report]` · `dq lineage-dbt MANIFEST --out FILE` · `dq incidents --state FILE` · `dq contracts`. `--contracts DIR` and `--baseline FILE` are global options.
+`dq run --db FILE [--as-of DATE] [--state FILE] [--lineage FILE] [--json]` (exit 1 on an error-level failure, 2 on a broken contract) · `dq baseline` · `dq evaluate [--train-from --train-until --test-until --fault-as-of --report]` · `dq lineage-dbt MANIFEST --out FILE` · `dq incidents --state FILE [--resolve ID]` · `dq contracts`. `--contracts DIR` and `--baseline FILE` are global options.
 
 ## Fault injection (`dq/faults.py`)
 

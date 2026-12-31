@@ -120,6 +120,19 @@ class TestSchemaAndColumns(unittest.TestCase):
         self.assertEqual(res["rule.broken"].status, "error")                           # a rule that cannot run never passes silently
         self.assertEqual((res["rule.soft"].status, res["rule.soft"].severity), ("fail", "warn"))
 
+    def test_a_check_that_cannot_run_is_an_error_and_the_others_still_run(self):
+        c = contract(columns={"k": {"type": "VARCHAR", "nullable": False}, "d": {"type": "DATE"}, "v": {"type": "DOUBLE", "min": 0, "max": 9}},
+                     relationships=[{"column": "k", "to": "gone.code"}], freshness={"date_column": "d", "allowance_days": {"default": 2}},
+                     volume={"date_column": "d", "window_days": 10},
+                     distribution={"column": "v", "date_column": "d", "window_days": 10})
+        base = {"volume": {"t": {"": {"lo": 0, "hi": 9}}}, "distribution": {"t": {"": {"edges": [1.0], "proportions": [0.5, 0.5], "threshold": 1}}}}
+        con = mem([("a", AS_OF - timedelta(days=i), 1.0) for i in range(6)])
+        con.sql("alter table t alter column v type varchar using 'n/a'")
+        con.sql("alter table t rename column d to day")
+        res = {r.check: r.status for r in engine.run(con, [c], AS_OF, base)}
+        self.assertEqual({k for k, v in res.items() if v == "error"}, {"range.v", "relationship.k->gone.code", "freshness", "volume", "distribution"})
+        self.assertEqual(res["not_null.k"], "pass")
+
 
 class TestFreshnessAndVolume(unittest.TestCase):
     def contract(self):
@@ -142,6 +155,16 @@ class TestFreshnessAndVolume(unittest.TestCase):
         r = engine.check_volume(mem([]), self.contract(), AS_OF, None)[0]
         self.assertEqual((r.status, r.severity), ("fail", "warn"))
         self.assertIn("no baseline", r.detail)
+
+    def test_a_group_without_a_baseline_is_reported_and_does_not_hide_the_others(self):
+        c = contract(volume={"date_column": "d", "group_by": "k", "window_days": 10},
+                     distribution={"column": "v", "date_column": "d", "group_by": "k", "window_days": 10, "groups": ["a", "new"]})
+        con = mem([(k, AS_OF - timedelta(days=i), 1.0) for k in ("a", "new", "other") for i in range(10)])
+        base = {"volume": {"t": {"a": {"lo": 8, "hi": 12}}}, "distribution": {"t": {"a": {"edges": [1.0], "proportions": [1.0, 0.0], "threshold": 1}}}}
+        res = {r.check: r for r in engine.check_volume(con, c, AS_OF, base) + engine.check_distribution(con, c, AS_OF, base)}
+        self.assertEqual((res["volume"].status, res["distribution"].status), ("pass", "pass"))
+        self.assertEqual([(res[k].status, res[k].severity, res[k].observed) for k in ("volume.baseline", "distribution.baseline")],
+                         [("fail", "warn", ["new", "other"]), ("fail", "warn", ["new"])])
 
     def test_volume_bounds_and_window_edges(self):
         rows = [("a", AS_OF - timedelta(days=i), 1) for i in range(0, 10)]            # 10 days ending AS_OF: (AS_OF-10, AS_OF]
@@ -244,6 +267,21 @@ class TestStateAndIncidents(unittest.TestCase):
         self.assertEqual(self.st.open_incidents(), [])
         s4 = self.st.record([self.R()], {}, AS_OF, t0 + timedelta(hours=3))        # it breaks again: a new incident
         self.assertEqual(s4["incidents_opened"], 1)
+
+    def test_an_incident_stays_open_when_its_check_did_not_run_or_could_not(self):
+        t0 = datetime(2026, 6, 30, 8)
+        stale = self.R(check="freshness", observed={"ipc": {"age_days": 400}, "dolar": {"age_days": 9}})
+        self.st.record([stale], {}, AS_OF, t0)
+        lost = self.st.record([self.R(status="error", check="schema")], {}, AS_OF, t0 + timedelta(hours=1))          # the table is missing: nothing else ran
+        self.assertEqual((lost["incidents_opened"], lost["incidents_resolved"]), (1, 0))
+        broken = self.st.record([self.R(status="error", check="freshness")], {}, AS_OF, t0 + timedelta(hours=2))
+        self.assertEqual(broken["incidents_resolved"], 0)
+        back = self.st.record([self.R(status="pass", check="schema.types"), self.R(check="freshness", observed={"ipc": {"age_days": 400}})], {}, AS_OF, t0 + timedelta(hours=3))
+        self.assertEqual(back["incidents_resolved"], 3)                                       # schema, the freshness error and dolar
+        self.assertEqual([i["subject"] for i in self.st.open_incidents()], ["ipc"])
+        self.assertTrue(self.st.resolve(self.st.open_incidents()[0]["incident_id"]))         # by hand: the check was removed from the contract
+        self.assertEqual(self.st.open_incidents(), [])
+        self.assertFalse(self.st.resolve("nope"))
 
     def test_warnings_do_not_page_but_a_check_that_could_not_run_does(self):
         self.st.record([self.R(sev="warn")], {}, AS_OF, datetime(2026, 6, 30))
@@ -363,7 +401,7 @@ class TestEvaluation(unittest.TestCase):
 
     def test_volume_loss_is_only_caught_when_large_enough(self):
         lv = self.matrix["faults"]["usd_volume_drop"]["levels"]
-        self.assertEqual({k: v["detected"] for k, v in lv.items()}, {"0.1": False, "0.25": True, "0.5": True, "0.75": True})
+        self.assertEqual({k: v["detected"] for k, v in lv.items()}, {"0.1": False, "0.25": False, "0.5": True, "0.75": True})
 
     def test_a_volatility_regime_change_is_caught_only_when_large(self):
         lv = self.matrix["faults"]["volatility_shift"]["levels"]
@@ -414,6 +452,18 @@ class TestCli(unittest.TestCase):
             self.assertEqual(len(events), 5)
             for e in events:
                 lineage.validate(e)
+
+    def test_a_missing_table_is_reported_recorded_and_still_writes_lineage(self):
+        with tempfile.TemporaryDirectory() as d:
+            db, st, lin = str(Path(d) / "w.duckdb"), str(Path(d) / "s.duckdb"), Path(d) / "e.jsonl"
+            duckdb.connect(db).close()
+            code, out, _ = self.run_cli("run", "--db", db, "--as-of", "2025-12-31", "--state", st, "--lineage", str(lin))
+            self.assertEqual(code, 1)
+            self.assertIn("cannot read the dataset", out)
+            self.assertEqual(len(lin.read_text().splitlines()), 5)
+            iid = self.run_cli("incidents", "--state", st)[1].split()[0]
+            self.assertEqual(self.run_cli("incidents", "--state", st, "--resolve", iid)[0], 1)      # 4 of 5 still open
+            self.assertIn("4 open", self.run_cli("incidents", "--state", st)[1])
 
     def test_contracts_and_dbt_lineage_commands(self):
         self.assertEqual(self.run_cli("contracts")[0], 0)

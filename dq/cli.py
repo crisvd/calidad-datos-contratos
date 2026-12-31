@@ -4,7 +4,7 @@
   python -m dq baseline --db warehouse.duckdb --from 2020-01-06 --until 2023-12-31                                        learn "normal" from a training period
   python -m dq evaluate --db warehouse.duckdb [--report reports/evaluation.md]                                            what the contracts catch and how often they cry wolf
   python -m dq lineage-dbt path/to/manifest.json --out lineage/dbt.jsonl
-  python -m dq incidents --state dq_state.duckdb
+  python -m dq incidents --state dq_state.duckdb [--resolve ID]
   python -m dq contracts                                                                                                 validate the contract files
 """
 from __future__ import annotations
@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     l.add_argument("--out", required=True)
     i = sub.add_parser("incidents")
     i.add_argument("--state", required=True)
+    i.add_argument("--resolve", metavar="ID", help="close by hand an incident whose check was removed from the contract")
     sub.add_parser("contracts")
     a = p.parse_args(argv)
 
@@ -74,9 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "incidents":
         st = State(a.state)
+        if a.resolve and not st.resolve(a.resolve):
+            print(f"no open incident {a.resolve}", file=sys.stderr)
         inc = st.open_incidents()
         for x in inc:
-            print(f"[{x['severity'].upper()}] {x['dataset']}.{x['check_name']}{'[' + x['subject'] + ']' if x['subject'] else ''}  owner {x['owner']}  channel {x['channel']}  "
+            print(f"{x['incident_id']} [{x['severity'].upper()}] {x['dataset']}.{x['check_name']}{'[' + x['subject'] + ']' if x['subject'] else ''}  owner {x['owner']}  channel {x['channel']}  "
                   f"respond within {x['response_minutes']} min  failing for {x['runs_failing']} run(s)\n   what: {x['detail']}\n   do:   {x['action']}")
         print(f"{len(inc)} open incident(s)")
         st.close()
@@ -114,8 +117,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary))
         st.close()
     if a.lineage:
-        schemas = {c.dataset: [(r[0], r[1]) for r in con.sql(f"describe {c.dataset}").fetchall()] for c in contracts}
-        counts = {c.dataset: con.sql(f"select count(*) from {c.dataset}").fetchall()[0][0] for c in contracts}
+        lost = {x.dataset for x in results if x.check == "schema"}           # emitted only when the table cannot be read
+        readable = [c for c in contracts if c.dataset not in lost]
+        schemas = {c.dataset: [(r[0], r[1]) for r in con.sql(f"describe {c.dataset}").fetchall()] for c in readable}
+        counts = {c.dataset: con.sql(f"select count(*) from {c.dataset}").fetchall()[0][0] for c in readable}
         lineage.write(lineage.from_quality_run(results, schemas, counts), a.lineage)
     con.close()
     return 1 if failing(results, "error") else 0

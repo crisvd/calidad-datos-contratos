@@ -24,7 +24,7 @@ Baselines learned on **2020-01-06 to 2023-12-31**; false alarms replayed weekly 
 | usd_volume_drop | share of rows lost | 0.1 | no | - |
 | usd_volume_drop | share of rows lost | 0.25 | no | - |
 | usd_volume_drop | share of rows lost | 0.5 | **yes** | volume[dolar] |
-| usd_volume_drop | share of rows lost | 0.75 | **yes** | volume[dolar] |
+| usd_volume_drop | share of rows lost | 0.75 | **yes** | freshness[dolar], volume[dolar] |
 | value_out_of_range | rows x10 | 1 | **yes** | rule.within_declared_range |
 | value_out_of_range | rows x10 | 5 | **yes** | rule.within_declared_range |
 | broken_reference | - | 1 | **yes** | relationship.indicator->dim_indicator.code |

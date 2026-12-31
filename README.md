@@ -39,11 +39,11 @@ Warehouse = the real one from lakehouse-chile (11,179 observations). Baselines l
 | `value_out_of_range` | 1, 5 values ×10 | **1 value** | `range` / declared-range rule |
 | `broken_reference` | 1 | **detected** | `relationship` |
 | `stale_usd_series` | 2, 5, 6, 10, 30 days without data | **6 days** (the allowance is 5) | `freshness` |
-| `usd_volume_drop` | 10%, 25%, 50%, 75% of a month's rows | **50%** (25% on another date: see below) | `volume` |
+| `usd_volume_drop` | 10%, 25%, 50%, 75% of a month's rows | **50%** | `volume` |
 | `volatility_shift` | daily returns ×1.5, 2, 3, 5 | **×5** (×3 on another date) | `distribution` (PSI) |
 | `slow_drift` | +0.05%, +0.2%, +0.5% per day for 30 days | **never** | nothing sees it |
 
-**What this says honestly.** Deterministic rules (null, key, schema, range, reference) catch the smallest fault. Statistical checks have a *minimum detectable size*, and it moves with the date: re-running with `--fault-as-of 2026-06-30` the volume check detects a 25% loss and the volatility check ×3 ([reports/evaluation-2026-06.md](reports/evaluation-2026-06.md)), because "normal" in a calm market is narrower than in a turbulent one. **A slow drift (a 15% cumulative move in a month, +0.5% a day) is invisible** to every check here: no single value is wrong, no day is missing, and the return distribution shifts less than the training period's own regime changes. Catching it would need a comparison against an independent reference (another source, a reconciliation), not a better threshold.
+**What this says honestly.** Deterministic rules (null, key, schema, range, reference) catch the smallest fault. Statistical checks have a *minimum detectable size*, and it moves with the date: re-running with `--fault-as-of 2026-06-30` the volatility check detects ×3 instead of ×5 ([reports/evaluation-2026-06.md](reports/evaluation-2026-06.md)), because "normal" in a calm market is narrower than in a turbulent one. **A slow drift (+0.5% on each of the month's 20 business days, about 10% in total) is invisible** to every check here: no single value is wrong, no day is missing, and the return distribution shifts less than the training period's own regime changes. Catching it would need a comparison against an independent reference (another source, a reconciliation), not a better threshold.
 
 ## False alarms (replayed on a later period, clean data)
 
@@ -62,10 +62,10 @@ The distribution check is the noisy one: the training period itself produced PSI
 | Feature | Detail |
 |---------|--------|
 | **Contracts** | YAML per dataset: columns (type, nullable, allowed, range), keys, freshness per group with allowances, volume window, distribution drift, relationships, SQL rules, owner. Validated before use: a typo in a contract cannot silently disable a check; identifiers are restricted |
-| **No silent skips** | A check without a baseline *fails* (warn) with "run `dq baseline`"; a rule that cannot execute is an `error`; an unreadable dataset stops the other checks and says so |
+| **No silent skips** | A check, or a single group, without a baseline *fails* (warn) with "run `dq baseline`"; a check or rule that cannot execute (missing or retyped column, missing table) is an `error` and the rest still run; an unreadable dataset stops the other checks and says so |
 | **Time is an input** | `--as-of` lets history be replayed and tests ignore today's date |
 | **Messages carry counts and key samples, never rows** | A failing uniqueness check shows `('a', 2026-01-01)`, not the values |
-| **Incidents** | Failing error-level checks open one incident per dataset/check/group with owner, channel, response time and the first thing to do; the same failure is one incident seen again; it closes by itself when the check passes; warnings do not page |
+| **Incidents** | Failing error-level checks open one incident per dataset/check/group with owner, channel, response time and the first thing to do; the same failure is one incident seen again; it closes by itself when the check runs and passes, never because it did not run; warnings do not page |
 | **OpenLineage** | Events with schema, row count and an assertions facet per dataset; the dbt manifest converted to START/COMPLETE events with parents as inputs; required fields validated |
 | **Evaluation** | `dq evaluate`: fault injection plus clean replay, with a train/test split of time |
 
@@ -80,7 +80,7 @@ python -m dq run --db ../lakehouse-chile/data/warehouse.duckdb --as-of 2026-12-0
 python -m dq incidents --state dq_state.duckdb
 python -m dq evaluate --db ../lakehouse-chile/data/warehouse.duckdb --report reports/evaluation.md
 python -m dq lineage-dbt ../lakehouse-chile/data/dbt_target/manifest.json --out lineage/dbt.jsonl
-pip install -r requirements-test.txt && python -m unittest discover -s tests                                                                     # 44 tests (~40 s)
+pip install -r requirements-test.txt && python -m unittest discover -s tests                                                                     # 48 tests (~40 s)
 ```
 
 ## Limits

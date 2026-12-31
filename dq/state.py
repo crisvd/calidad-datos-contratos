@@ -1,7 +1,8 @@
 """History and incidents.
 
 Every run is recorded (so you can see a check flip from pass to fail, and when). A failing ERROR-severity signature opens an
-incident for the dataset's owner, routed by severity; the incident closes by itself when a later run passes. A signature that
+incident for the dataset's owner, routed by severity; the incident closes by itself when the check runs again and passes (a check
+that did not run, or could not, proves nothing: the incident stays open). A signature that
 keeps failing does not open a new incident every run: it is the same incident, seen again.
 """
 from __future__ import annotations
@@ -72,11 +73,18 @@ class State:
                                     [iid, r.dataset, r.check, s, r.severity, owners.get(r.dataset, "unassigned"), route["channel"], route["response_minutes"],
                                      now.replace(tzinfo=None), now.replace(tzinfo=None), 1, "open", None, action_for(r.check, self.routing), r.detail[:500]])
                     opened += 1
-        for (iid,) in self.db.execute("select incident_id from dq_incidents where status = 'open'").fetchall():
-            if iid not in seen:
-                self.db.execute("update dq_incidents set status = 'resolved', resolved_at = ? where incident_id = ?", [now.replace(tzinfo=None), iid])
+        ran = {(r.dataset, r.check) for r in results if r.status != "error"}
+        ran |= {(ds, "schema") for ds, check in ran if check.startswith("schema.")}      # `schema` itself only appears when the table cannot be read
+        for iid, ds, check in self.db.execute("select incident_id, dataset, check_name from dq_incidents where status = 'open'").fetchall():
+            if iid not in seen and (ds, check) in ran:
+                self.resolve(iid, now)
                 resolved += 1
         return {"run_id": run_id, "checks": len(results), "failing": len(failing), "incidents_opened": opened, "incidents_resolved": resolved}
+
+    def resolve(self, iid: str, now: datetime | None = None) -> bool:
+        """Also the way to close by hand an incident whose check no longer exists. False if there is no such open incident."""
+        ts = (now or datetime.now(timezone.utc)).replace(tzinfo=None)
+        return bool(self.db.execute("update dq_incidents set status = 'resolved', resolved_at = ? where incident_id = ? and status = 'open' returning 1", [ts, iid]).fetchall())
 
     def open_incidents(self) -> list[dict]:
         cols = ["incident_id", "dataset", "check_name", "subject", "severity", "owner", "channel", "response_minutes", "opened_at", "runs_failing", "action", "detail"]

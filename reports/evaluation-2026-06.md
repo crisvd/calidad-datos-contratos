@@ -22,9 +22,9 @@ Baselines learned on **2020-01-06 to 2023-12-31**; false alarms replayed weekly 
 | stale_usd_series | days without data | 10 | **yes** | freshness[dolar] |
 | stale_usd_series | days without data | 30 | **yes** | freshness[dolar], volume[dolar] |
 | usd_volume_drop | share of rows lost | 0.1 | no | - |
-| usd_volume_drop | share of rows lost | 0.25 | **yes** | volume[dolar] |
+| usd_volume_drop | share of rows lost | 0.25 | no | - |
 | usd_volume_drop | share of rows lost | 0.5 | **yes** | volume[dolar] |
-| usd_volume_drop | share of rows lost | 0.75 | **yes** | freshness[dolar], volume[dolar] |
+| usd_volume_drop | share of rows lost | 0.75 | **yes** | volume[dolar] |
 | value_out_of_range | rows x10 | 1 | **yes** | rule.within_declared_range |
 | value_out_of_range | rows x10 | 5 | **yes** | rule.within_declared_range |
 | broken_reference | - | 1 | **yes** | relationship.indicator->dim_indicator.code |
@@ -36,7 +36,7 @@ Baselines learned on **2020-01-06 to 2023-12-31**; false alarms replayed weekly 
 | slow_drift | percent per day | 0.2 | no | - |
 | slow_drift | percent per day | 0.5 | no | - |
 
-Smallest level detected per fault: nulls_in_values: 0.0005; duplicate_keys: 1; column_renamed: 1; column_type_changed: 1; column_dropped: 1; column_added: 1; stale_usd_series: 6; usd_volume_drop: 0.25; value_out_of_range: 1; broken_reference: 1; volatility_shift: 3; slow_drift: never.
+Smallest level detected per fault: nulls_in_values: 0.0005; duplicate_keys: 1; column_renamed: 1; column_type_changed: 1; column_dropped: 1; column_added: 1; stale_usd_series: 6; usd_volume_drop: 0.5; value_out_of_range: 1; broken_reference: 1; volatility_shift: 3; slow_drift: never.
 
 ## False alarms on clean data (test period)
 

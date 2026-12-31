@@ -24,12 +24,13 @@
 | `freshness` | The data stopped arriving (source, schedule, quarantine) | Orchestrator history, source status, the indicator's publication calendar. **A monthly series that is late can be normal: compare with its lag** |
 | `volume` | Missing partitions (too few) or re-landing (too many) | Check failed or quarantined partitions; compare with holidays in the window |
 | `distribution` (warn) | A real regime change or a broken transformation | Compare the window with the baseline; if the market really changed, re-baseline (a reviewed commit) |
+| `volume.baseline`, `distribution.baseline` (warn) | A new group the baseline has never seen | Re-baseline (below) once it has enough history |
 | `rule.*` | See the rule's description in the contract | Query the violating rows and follow them upstream |
 | any `error` status | The check itself could not run (SQL, missing table) | Fix the contract or the table; a check that cannot run protects nothing |
 
 ## Closing
 
-An incident closes by itself when the check passes. Write down: when it started, when it was detected, the cause, the fix and what would have detected it earlier. If it should have been caught and was not, add a fault to `dq/faults.py` so the evaluation keeps measuring it.
+An incident closes by itself when the check runs and passes; if the check was removed from the contract, close it with `dq incidents --state FILE --resolve ID`. Write down: when it started, when it was detected, the cause, the fix and what would have detected it earlier. If it should have been caught and was not, add a fault to `dq/faults.py` so the evaluation keeps measuring it.
 
 ## Re-baselining
 
